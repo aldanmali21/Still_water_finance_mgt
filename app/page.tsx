@@ -1,5 +1,11 @@
-import { redirect } from 'next/navigation';
+'use client';
+import { StoreProvider } from '@/lib/store';
+import { App } from '@/components/App';
 
-export default function Home() {
-  redirect('/prototype');
+export default function Page() {
+  return (
+    <StoreProvider>
+      <App />
+    </StoreProvider>
+  );
 }

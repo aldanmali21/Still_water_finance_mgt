@@ -109,15 +109,19 @@ export function useDraft(initialMode: Draft['mode'] = 'income', initial: Partial
   const s = useStore();
   const [d, setD] = useState<Draft>(() => ({ ...emptyDraft(s.categories, initialMode), ...initial }));
   const [msg, setMsg] = useState<{ kind: 'error' | 'warn' | 'ok'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
   const set = (p: Partial<Draft>) => { setMsg(null); setD((x) => ({ ...x, ...p })); };
-  const submit = () => {
-    const r = s.submit(d);
+  const submit = async () => {
+    if (busy) return false;
+    setBusy(true);
+    const r = await s.submit(d);
+    setBusy(false);
     if (r.error) { setMsg({ kind: 'error', text: r.error }); return false; }
     setMsg({ kind: r.warning ? 'warn' : 'ok', text: r.warning ?? 'Saved.' });
     setD((x) => ({ ...emptyDraft(s.categories, x.mode), channel: x.channel, date: x.date, categoryId: x.categoryId, toCategoryId: x.toCategoryId }));
     return true;
   };
-  return { d, set, submit, msg, clear: () => setMsg(null) };
+  return { d, set, submit, msg, busy, clear: () => setMsg(null) };
 }
 
 export const digits = (v: string) => {

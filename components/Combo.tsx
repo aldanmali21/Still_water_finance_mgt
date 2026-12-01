@@ -9,7 +9,7 @@ export function Combo({
   value, onChange, options, label, placeholder = 'Choose…', onCreate,
 }: {
   value: string; onChange: (id: string) => void; options: Option[]; label: string; placeholder?: string;
-  onCreate?: (name: string) => string | null; // returns an error message, or null when it worked
+  onCreate?: (name: string) => Promise<string | null> | string | null; // returns an error message, or null when it worked
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -38,10 +38,10 @@ export function Combo({
   useEffect(() => { listRef.current?.querySelector('[data-act="1"]')?.scrollIntoView({ block: 'nearest' }); }, [act]);
 
   const close = () => { setOpen(false); setQ(''); setErr(null); };
-  const pick = (i: number) => {
+  const pick = async (i: number) => {
     if (i < list.length) { onChange(list[i].id); close(); return; }
     if (canCreate && onCreate) {
-      const e = onCreate(q.trim());
+      const e = await onCreate(q.trim());
       if (e) setErr(e); else close();
     }
   };

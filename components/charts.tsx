@@ -1,7 +1,7 @@
 'use client';
 // PROTOTYPE: small dependency-free SVG charts.
 import { useEffect, useRef, useState } from 'react';
-import { Bucket, compact } from './shared';
+import { Bucket, compact } from '@/lib/shared';
 
 const niceMax = (v: number) => {
   if (v <= 0) return 1;
