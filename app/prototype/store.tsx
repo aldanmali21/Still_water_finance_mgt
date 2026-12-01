@@ -96,7 +96,7 @@ type Store = {
   balanceOf: (id: string) => number;
   cash: { bank: number; petty: number; total: number; system: number };
   counted: { bank: number; petty: number }; setCounted: (c: { bank: number; petty: number }) => void;
-  addCategory: (name: string) => string | null;
+  addCategory: (name: string) => { id?: string; error?: string };
   toggleArchive: (id: string) => void;
   submit: (d: Draft) => Result;
   nameOf: (id: string | null) => string;
@@ -151,7 +151,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const left = balanceOf(d.categoryId);
         push([{ ...base, categoryId: d.categoryId, kind: d.mode, amount }]);
         if (d.mode === 'expense' && amount > left)
-          return { warning: `Saved, but ${nameOf(d.categoryId)} only had ${fmt(Math.max(left, 0)).replace('UGX ', 'UGX ')} so it is now overdrawn.` };
+          return { warning: `Saved, but ${nameOf(d.categoryId)} only had ${fmt(Math.max(left, 0))} so it is now overdrawn.` };
         return {};
       }
       if (d.mode === 'split') {
@@ -187,10 +187,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       cash: { bank, petty, total: bank + petty, system }, counted, setCounted, nameOf,
       addCategory: (name) => {
         const n = name.trim();
-        if (!n) return 'Give the category a name.';
-        if (categories.some((c) => c.name.toLowerCase() === n.toLowerCase())) return 'That category already exists.';
-        setCategories((p) => [...p, { id: slug(n) + '-' + Date.now(), name: n, archived: false, opening: 0 }]);
-        return null;
+        if (!n) return { error: 'Give the category a name.' };
+        if (categories.some((c) => c.name.toLowerCase() === n.toLowerCase())) return { error: 'That category already exists.' };
+        const id = slug(n) + '-' + Date.now();
+        setCategories((p) => [...p, { id, name: n, archived: false, opening: 0 }]);
+        return { id };
       },
       toggleArchive: (id) => setCategories((p) => p.map((c) => (c.id === id ? { ...c, archived: !c.archived } : c))),
       submit,
