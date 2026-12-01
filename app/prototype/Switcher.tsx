@@ -1,5 +1,5 @@
 'use client';
-// PROTOTYPE: floating variant switcher + role picker. Dev only.
+// PROTOTYPE: floating variant switcher + role picker. Throwaway; never fold into main.
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Role, useStore } from './store';
@@ -21,7 +21,7 @@ export function PrototypeSwitcher({ variants, current }: { variants: { key: stri
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  if (process.env.NODE_ENV === 'production') return null;
+  if (process.env.NEXT_PUBLIC_HIDE_PROTOTYPE_BAR === '1') return null; // demo deploy keeps the bar on; set this to hide it
   return (
     <div className="proto-bar">
       <button onClick={() => go(idx - 1)} aria-label="Previous variant">‹</button>
