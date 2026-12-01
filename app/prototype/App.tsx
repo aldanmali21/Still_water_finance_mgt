@@ -2,10 +2,12 @@
 // PROTOTYPE: the chosen layout (A), rebuilt as one responsive app. Phone: tabs + sheet. Desktop: sidebar + wider grids.
 import { useEffect, useMemo, useState } from 'react';
 import { Mode, Role, Tx, daysAgo, fmt, iso, useStore } from './store';
-import { Reconcile, chan, compact, csvOf, digits, num, usePeriod, useDraft, who } from './shared';
+import { Period, Reconcile, chan, compact, csvOf, digits, num, usePeriod, useDraft, who } from './shared';
 import { Area, BarChart, Donut, PALETTE } from './charts';
 import { Combo } from './Combo';
 import { Icon } from './Icons';
+
+type Theme = 'system' | 'light' | 'dark';
 
 type Tab = 'home' | 'categories' | 'activity' | 'reports';
 type Sheet = null | { kind: 'add'; categoryId?: string; mode?: Mode } | { kind: 'category'; id: string };
@@ -16,20 +18,51 @@ const dayLabel = (d: string) => {
   return new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 };
 
-function useSeries(categoryId?: string, days = 30) {
+function useSeries(categoryId?: string, from?: string, to?: string) {
   const { txs, categories } = useStore();
   return useMemo(() => {
     const signed = (t: Tx) => (t.kind === 'income' ? t.amount : -t.amount);
     const opening = categoryId ? categories.find((c) => c.id === categoryId)?.opening ?? 0 : categories.reduce((a, c) => a + c.opening, 0);
     const mine = txs.filter((t) => t.categoryId && (!categoryId || t.categoryId === categoryId));
-    const values: number[] = [], labels: string[] = [];
-    for (let i = days - 1; i >= 0; i--) {
-      const day = daysAgo(i);
-      values.push(opening + mine.filter((t) => t.date <= day).reduce((a, t) => a + signed(t), 0));
-      labels.push(new Date(day + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
-    }
+    const start = from ?? daysAgo(29), end = to && to > iso(new Date()) ? to : iso(new Date());
+    const days: string[] = [];
+    for (let d = new Date(start + 'T00:00:00'); iso(d) <= (to ?? end); d.setDate(d.getDate() + 1)) days.push(iso(d));
+    const every = Math.max(1, Math.ceil(days.length / 120)); // keep the line light on long ranges
+    const pick = days.filter((_, i) => i % every === 0 || i === days.length - 1);
+    const values = pick.map((day) => opening + mine.filter((t) => t.date <= day).reduce((a, t) => a + signed(t), 0));
+    const labels = pick.map((day) => new Date(day + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: days.length > 300 ? '2-digit' : undefined }));
     return { values, labels };
-  }, [txs, categories, categoryId, days]);
+  }, [txs, categories, categoryId, from, to]);
+}
+
+type P = ReturnType<typeof usePeriod>;
+const PERIODS: [Period, string][] = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['all', 'All time'], ['custom', 'Custom']];
+const monthStart = (back: number) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - back); return d; };
+
+function RangeBar({ p }: { p: P }) {
+  const presets: [string, () => [string, string]][] = [
+    ['Last 7 days', () => [daysAgo(6), iso(new Date())]],
+    ['Last 30 days', () => [daysAgo(29), iso(new Date())]],
+    ['Last month', () => [iso(monthStart(1)), iso(new Date(new Date().getFullYear(), new Date().getMonth(), 0))]],
+    ['Last 3 months', () => [iso(monthStart(2)), iso(new Date())]],
+    ['This year', () => [`${new Date().getFullYear()}-01-01`, iso(new Date())]],
+  ];
+  return (
+    <div className="rangebar">
+      <div className="seg scroll">{PERIODS.map(([k, l]) => <button key={k} className={p.period === k ? 'on' : ''} onClick={() => p.setPeriod(k)}>{l}</button>)}</div>
+      {p.stepable ? (
+        <div className="stepper"><button className="icon-btn" onClick={p.prev} aria-label="Earlier"><Icon name="left" /></button><button className="stepper-l" onClick={p.today} title="Jump to today">{p.label}</button><button className="icon-btn" onClick={p.next} aria-label="Later"><Icon name="right" /></button></div>
+      ) : p.period === 'custom' ? (
+        <div className="custom">
+          <label><span className="lbl">From</span><input type="date" value={p.customFrom} max={p.customTo} onChange={(e) => p.setCustomFrom(e.target.value)} /></label>
+          <label><span className="lbl">To</span><input type="date" value={p.customTo} min={p.customFrom} onChange={(e) => p.setCustomTo(e.target.value)} /></label>
+          <div className="presets">{presets.map(([l, f]) => <button key={l} className="chip sm" onClick={() => { const [a, b] = f(); p.setCustom(a, b); }}>{l}</button>)}</div>
+        </div>
+      ) : (
+        <div className="stepper static"><span className="stepper-l">{p.label}</span></div>
+      )}
+    </div>
+  );
 }
 
 function TxItem({ t }: { t: Tx }) {
@@ -158,22 +191,25 @@ function Categories({ open }: { open: (s: Sheet) => void }) {
 
 /* ---------------- Activity ---------------- */
 function Activity() {
-  const { txs, nameOf } = useStore();
+  const { nameOf } = useStore();
+  const p = usePeriod('all');
   const [f, setF] = useState<'all' | 'income' | 'expense'>('all');
   const [q, setQ] = useState('');
-  const rows = [...txs].sort((a, b) => (a.date === b.date ? b.at - a.at : a.date < b.date ? 1 : -1)).filter((t) => {
+  const rows = p.rows.filter((t) => {
     if (f !== 'all' && t.kind !== f) return false;
     const s = q.trim().toLowerCase();
     return !s || `${nameOf(t.categoryId)} ${t.person} ${t.note}`.toLowerCase().includes(s);
   });
   return (
     <div>
+      <RangeBar p={p} />
       <div className="toolbar">
         <label className="search"><Icon name="search" size={18} /><input placeholder="Search name, note or category" value={q} onChange={(e) => setQ(e.target.value)} /></label>
         <div className="seg">{([['all', 'All'], ['income', 'Money in'], ['expense', 'Money out']] as const).map(([k, l]) => <button key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{l}</button>)}</div>
         <span className="live"><i />live</span>
       </div>
-      <div className="card flush"><Feed rows={rows.slice(0, 80)} /></div>
+      <p className="muted summary">{rows.length} {rows.length === 1 ? 'entry' : 'entries'} · in <b className="in-t">{fmt(p.income)}</b> · out <b className="out-t">{fmt(p.expense)}</b> for {p.period === 'all' ? 'everything recorded' : p.label}</p>
+      <div className="card flush"><Feed rows={rows.slice(0, 200)} />{rows.length > 200 && <p className="empty">Showing the latest 200. Narrow the dates to see older ones.</p>}</div>
     </div>
   );
 }
@@ -193,11 +229,8 @@ function Reports() {
   };
   return (
     <div className="reports">
-      <div className="toolbar">
-        <div className="seg">{(['day', 'week', 'month'] as const).map((x) => <button key={x} className={p.period === x ? 'on' : ''} onClick={() => p.setPeriod(x)}>{x[0].toUpperCase() + x.slice(1)}</button>)}</div>
-        <div className="stepper"><button className="icon-btn" onClick={p.prev} aria-label="Earlier"><Icon name="left" /></button><button className="stepper-l" onClick={p.today}>{p.label}</button><button className="icon-btn" onClick={p.next} aria-label="Later"><Icon name="right" /></button></div>
-        <button className="btn ghost" onClick={download}><Icon name="download" size={18} />Download CSV</button>
-      </div>
+      <RangeBar p={p} />
+      <div className="toolbar end"><span className="muted">{p.span} {p.span === 1 ? 'day' : 'days'} · {p.count} transactions</span><button className="btn ghost" onClick={download}><Icon name="download" size={18} />Download CSV</button></div>
       <div className="tiles four">
         <div className="tile"><small>Money in</small><b className="in-t">{fmt(p.income)}</b></div>
         <div className="tile"><small>Money out</small><b className="out-t">{fmt(p.expense)}</b></div>
@@ -215,7 +248,7 @@ function Reports() {
             {!p.byCategory.length && <tr><td colSpan={3} className="empty">No transactions in this period.</td></tr>}
           </tbody></table></div>
         </section>
-        <section className="card span2 flush"><div className="card-title pad">Transactions in this period</div><Feed rows={p.rows} /></section>
+        <section className="card span2 flush"><div className="card-title pad">Transactions in this period</div><Feed rows={p.rows.slice(0, 200)} />{p.rows.length > 200 && <p className="empty">Showing the latest 200 of {p.rows.length}. Download the CSV for everything.</p>}</section>
         <Reconcile />
       </div>
     </div>
@@ -284,17 +317,22 @@ function AddSheet({ preset, close, toast }: { preset?: { categoryId?: string; mo
 
 /* ---------------- Category sheet ---------------- */
 function CategorySheet({ id, open, close }: { id: string; open: (s: Sheet) => void; close: () => void }) {
-  const { categories, balanceOf, txs, canAdd, toggleArchive } = useStore();
+  const { categories, balanceOf, canAdd, toggleArchive } = useStore();
   const c = categories.find((x) => x.id === id);
-  const series = useSeries(id);
+  const p = usePeriod('all');
+  const series = useSeries(id, p.from, p.to);
   if (!c) return null;
-  const rows = txs.filter((t) => t.categoryId === id).sort((a, b) => (a.date === b.date ? b.at - a.at : a.date < b.date ? 1 : -1));
+  const rows = p.rows.filter((t) => t.categoryId === id);
+  const cin = rows.filter((t) => t.kind === 'income' && !t.tag).reduce((a, t) => a + t.amount, 0);
+  const cout = rows.filter((t) => t.kind === 'expense' && !t.tag).reduce((a, t) => a + t.amount, 0);
   return (
     <div className="cat-sheet">
       <div className="cat-hero"><small>Balance</small><strong className={balanceOf(id) < 0 ? 'out-t' : ''}>{fmt(balanceOf(id))}</strong>{c.archived && <em>Archived: keeps its history, takes no new entries.</em>}</div>
       {canAdd && !c.archived && <div className="hero-actions dark"><button className="btn" onClick={() => open({ kind: 'add', categoryId: id, mode: 'income' })}><Icon name="down" size={18} />Money in</button><button className="btn ghost" onClick={() => open({ kind: 'add', categoryId: id, mode: 'expense' })}><Icon name="up" size={18} />Money out</button></div>}
-      <div className="card inner"><div className="card-title">Last 30 days</div><Area values={series.values} labels={series.labels} /></div>
-      <div className="card inner flush"><div className="card-title pad">Transactions</div><Feed rows={rows} /></div>
+      <RangeBar p={p} />
+      <div className="tiles"><div className="tile"><small>In, this range</small><b className="in-t">{fmt(cin)}</b></div><div className="tile"><small>Out, this range</small><b className="out-t">{fmt(cout)}</b></div></div>
+      <div className="card inner"><div className="card-title">Balance over this range</div><Area values={series.values} labels={series.labels} /></div>
+      <div className="card inner flush"><div className="card-title pad">Transactions ({rows.length})</div><Feed rows={rows.slice(0, 200)} /></div>
       {canAdd && <button className="link danger" onClick={() => { toggleArchive(id); close(); }}>{c.archived ? 'Bring this category back' : 'Archive this category'}</button>}
     </div>
   );
@@ -304,8 +342,30 @@ function CategorySheet({ id, open, close }: { id: string; open: (s: Sheet) => vo
 const NAV: [Tab, string, string][] = [['home', 'Home', 'home'], ['categories', 'Categories', 'grid'], ['activity', 'Activity', 'list'], ['reports', 'Reports', 'chart']];
 const TITLE: Record<Tab, string> = { home: 'Overview', categories: 'Categories', activity: 'Activity', reports: 'Reports' };
 
+function useTheme() {
+  const [theme, setTheme] = useState<Theme>('system');
+  useEffect(() => { try { const t = localStorage.getItem('sw-theme'); if (t === 'light' || t === 'dark') setTheme(t); } catch {} }, []);
+  const choose = (t: Theme) => {
+    setTheme(t);
+    if (t === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t);
+    try { if (t === 'system') localStorage.removeItem('sw-theme'); else localStorage.setItem('sw-theme', t); } catch {}
+  };
+  return [theme, choose] as const;
+}
+
+function ThemeSwitch({ theme, choose, compact }: { theme: Theme; choose: (t: Theme) => void; compact?: boolean }) {
+  const opts: [Theme, string, string][] = [['light', 'Light', 'sun'], ['dark', 'Dark', 'moon'], ['system', 'Auto', 'monitor']];
+  if (compact) {
+    const next: Record<Theme, Theme> = { system: 'light', light: 'dark', dark: 'system' };
+    const cur = opts.find((o) => o[0] === theme)!;
+    return <button className="icon-btn theme-btn" onClick={() => choose(next[theme])} aria-label={`Theme: ${cur[1]}. Tap to change.`} title={`Theme: ${cur[1]}`}><Icon name={cur[2]} size={20} /></button>;
+  }
+  return <div className="seg theme" role="group" aria-label="Theme">{opts.map(([k, l, ic]) => <button key={k} className={theme === k ? 'on' : ''} onClick={() => choose(k)} aria-label={l} title={l}><Icon name={ic} size={16} />{l}</button>)}</div>;
+}
+
 export function App() {
   const { role, setRole, canAdd, categories } = useStore();
+  const [theme, chooseTheme] = useTheme();
   const [tab, setTab] = useState<Tab>('home');
   const [sheet, setSheet] = useState<Sheet>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -324,13 +384,13 @@ export function App() {
         <div className="brand"><span className="logo">SW</span><div><b>Still Water</b><small>SDA Church finances</small></div></div>
         <nav>{NAV.map(([k, l, ic]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon name={ic} />{l}</button>)}</nav>
         {canAdd && <button className="btn wide" onClick={openAdd}><Icon name="plus" size={18} />Add transaction</button>}
-        <RoleBox role={role} setRole={setRole} />
+        <div className="side-foot"><ThemeSwitch theme={theme} choose={chooseTheme} /><RoleBox role={role} setRole={setRole} /></div>
       </aside>
       <div className="main">
         <header className="top">
           <div className="top-brand"><span className="logo">SW</span><b>Still Water</b></div>
           <h1>{TITLE[tab]}</h1>
-          <div className="top-right"><RoleBox role={role} setRole={setRole} compact />{canAdd && <button className="btn desk-only" onClick={openAdd}><Icon name="plus" size={18} />Add</button>}</div>
+          <div className="top-right"><span className="mobile-only"><ThemeSwitch theme={theme} choose={chooseTheme} compact /></span><RoleBox role={role} setRole={setRole} compact />{canAdd && <button className="btn desk-only" onClick={openAdd}><Icon name="plus" size={18} />Add</button>}</div>
         </header>
         {!canAdd && <p className="banner">You are viewing as a Viewer, so you can look but not add or change anything.</p>}
         <main key={tab}>

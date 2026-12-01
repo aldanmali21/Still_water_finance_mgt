@@ -3,10 +3,13 @@
 import { useState } from 'react';
 import { Draft, Tx, daysAgo, emptyDraft, iso, useStore } from './store';
 
-export type Period = 'day' | 'week' | 'month';
+export type Period = 'day' | 'week' | 'month' | 'all' | 'custom';
 export type Bucket = { label: string; sub: string; in: number; out: number };
 
-export function rangeFor(period: Period, anchor: string): { from: string; to: string; label: string } {
+const short = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const daysBetween = (a: string, b: string) => Math.round((new Date(b + 'T00:00:00').getTime() - new Date(a + 'T00:00:00').getTime()) / 86400000);
+
+export function rangeFor(period: 'day' | 'week' | 'month', anchor: string): { from: string; to: string; label: string } {
   const d = new Date(anchor + 'T00:00:00');
   if (period === 'day') return { from: anchor, to: anchor, label: d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) };
   if (period === 'week') {
@@ -22,7 +25,7 @@ export function rangeFor(period: Period, anchor: string): { from: string; to: st
   return { from: iso(s), to: iso(e), label: d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) };
 }
 
-export function shiftAnchor(period: Period, anchor: string, dir: -1 | 1) {
+export function shiftAnchor(period: 'day' | 'week' | 'month', anchor: string, dir: -1 | 1) {
   const d = new Date(anchor + 'T00:00:00');
   if (period === 'day') d.setDate(d.getDate() + dir);
   else if (period === 'week') d.setDate(d.getDate() + 7 * dir);
@@ -32,18 +35,31 @@ export function shiftAnchor(period: Period, anchor: string, dir: -1 | 1) {
 
 const COUNTED = (t: Tx) => t.tag !== 'move' && t.tag !== 'transfer';
 
-export function usePeriod() {
-  const [period, setPeriod] = useState<Period>('month');
+export function usePeriod(initial: Period = 'month') {
+  const [period, setPeriod] = useState<Period>(initial);
   const [anchor, setAnchor] = useState(daysAgo(1)); // demo: open on the month that holds the sample data
+  const [customFrom, setCustomFrom] = useState(daysAgo(13));
+  const [customTo, setCustomTo] = useState(iso(new Date()));
   const { txs, nameOf } = useStore();
-  const r = rangeFor(period, anchor);
+  const todayIso = iso(new Date());
+  const earliest = txs.reduce((m, t) => (t.date < m ? t.date : m), todayIso);
+  const latest = txs.reduce((m, t) => (t.date > m ? t.date : m), todayIso);
+
+  let r: { from: string; to: string; label: string };
+  if (period === 'all') r = { from: earliest, to: latest, label: `All records: ${short(earliest)} to ${short(latest)}` };
+  else if (period === 'custom') {
+    const [f, t] = customFrom <= customTo ? [customFrom, customTo] : [customTo, customFrom];
+    r = { from: f, to: t, label: `${short(f)} to ${short(t)}` };
+  } else r = rangeFor(period, anchor);
+
   const rows = txs
     .filter((t) => t.date >= r.from && t.date <= r.to)
     .sort((a, b) => (a.date === b.date ? b.at - a.at : a.date < b.date ? 1 : -1));
   const real = rows.filter((t) => t.tag !== 'move');
   const flow = rows.filter(COUNTED);
-  const income = flow.filter((t) => t.kind === 'income').reduce((a, t) => a + t.amount, 0);
-  const expense = flow.filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0);
+  const sum = (list: Tx[], k: 'income' | 'expense') => list.filter((t) => t.kind === k).reduce((a, t) => a + t.amount, 0);
+  const income = sum(flow, 'income');
+  const expense = sum(flow, 'expense');
   const perCat = new Map<string, { in: number; out: number }>();
   real.forEach((t) => {
     const k = t.categoryId as string;
@@ -53,26 +69,38 @@ export function usePeriod() {
   });
   const byCategory = [...perCat.entries()].map(([id, v]) => ({ id, name: nameOf(id), ...v }));
 
+  const span = daysBetween(r.from, r.to) + 1;
   const buckets: Bucket[] = [];
-  if (period === 'day') {
-    buckets.push({ label: new Date(r.from + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }), sub: r.label, in: income, out: expense });
-  } else {
+  if (period === 'day' || span <= 1) {
+    buckets.push({ label: new Date(r.from + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }), sub: short(r.from), in: income, out: expense });
+  } else if (span <= 62) {
     for (let d = new Date(r.from + 'T00:00:00'); iso(d) <= r.to; d.setDate(d.getDate() + 1)) {
       const key = iso(d);
       const day = flow.filter((t) => t.date === key);
       buckets.push({
-        label: period === 'week' ? d.toLocaleDateString('en-GB', { weekday: 'short' }) : String(d.getDate()),
+        label: period === 'week' ? d.toLocaleDateString('en-GB', { weekday: 'short' }) : span > 31 ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : String(d.getDate()),
         sub: d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }),
-        in: day.filter((t) => t.kind === 'income').reduce((a, t) => a + t.amount, 0),
-        out: day.filter((t) => t.kind === 'expense').reduce((a, t) => a + t.amount, 0),
+        in: sum(day.filter((t) => t.kind === 'income'), 'income'), out: sum(day.filter((t) => t.kind === 'expense'), 'expense'),
+      });
+    }
+  } else {
+    for (let d = new Date(r.from.slice(0, 7) + '-01T00:00:00'); iso(d) <= r.to; d.setMonth(d.getMonth() + 1)) {
+      const key = iso(d).slice(0, 7);
+      const mo = flow.filter((t) => t.date.startsWith(key));
+      buckets.push({
+        label: d.toLocaleDateString('en-GB', { month: 'short' }) + (d.getMonth() === 0 || buckets.length === 0 ? ` ${String(d.getFullYear()).slice(2)}` : ''),
+        sub: d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }),
+        in: sum(mo, 'income'), out: sum(mo, 'expense'),
       });
     }
   }
+  const stepable = period === 'day' || period === 'week' || period === 'month';
   return {
     period, setPeriod, anchor, setAnchor, ...r, rows, income, expense, net: income - expense, byCategory, buckets,
-    count: flow.length,
-    prev: () => setAnchor((a) => shiftAnchor(period, a, -1)),
-    next: () => setAnchor((a) => shiftAnchor(period, a, 1)),
+    count: flow.length, stepable, customFrom, customTo, setCustomFrom, setCustomTo, earliest, span,
+    setCustom: (f: string, t: string) => { setCustomFrom(f); setCustomTo(t); setPeriod('custom'); },
+    prev: () => stepable && setAnchor((a) => shiftAnchor(period as 'day' | 'week' | 'month', a, -1)),
+    next: () => stepable && setAnchor((a) => shiftAnchor(period as 'day' | 'week' | 'month', a, 1)),
     today: () => setAnchor(iso(new Date())),
   };
 }

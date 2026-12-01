@@ -6,7 +6,10 @@ export const viewport = { width: 'device-width', initialScale: 1 };
 
 export default function Root({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: "try{var t=localStorage.getItem('sw-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}" }} />
+      </head>
       <body>{children}</body>
     </html>
   );
