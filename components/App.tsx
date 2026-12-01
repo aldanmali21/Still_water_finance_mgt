@@ -514,12 +514,12 @@ const NAV: [Tab, string, string][] = [['home', 'Home', 'home'], ['categories', '
 const TITLE: Record<Tab, string> = { home: 'Overview', categories: 'Categories', activity: 'Activity', reports: 'Reports' };
 
 function useTheme() {
-  const [theme, setTheme] = useState<Theme>('system');
-  useEffect(() => { try { const t = localStorage.getItem('sw-theme'); if (t === 'light' || t === 'dark') setTheme(t); } catch {} }, []);
+  const [theme, setTheme] = useState<Theme>('light');
+  useEffect(() => { try { const t = localStorage.getItem('sw-theme'); if (t === 'dark' || t === 'system') setTheme(t); } catch {} }, []);
   const choose = (t: Theme) => {
     setTheme(t);
     if (t === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t);
-    try { if (t === 'system') localStorage.removeItem('sw-theme'); else localStorage.setItem('sw-theme', t); } catch {}
+    try { localStorage.setItem('sw-theme', t); } catch {}
   };
   return [theme, choose] as const;
 }
