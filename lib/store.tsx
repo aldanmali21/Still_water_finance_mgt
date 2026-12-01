@@ -5,7 +5,8 @@ import { configured, supabase } from './supabase';
 
 export type Channel = 'bank' | 'petty';
 export type Role = 'treasurer' | 'assistant' | 'viewer';
-export type Category = { id: string; name: string; archived: boolean; opening: number };
+export type CatKind = 'income' | 'expense' | 'both';
+export type Category = { id: string; name: string; archived: boolean; opening: number; kind: CatKind };
 export type Tx = {
   id: string;
   at: number;
@@ -56,12 +57,12 @@ export function emptyDraft(cats: Category[], mode: Mode = 'income'): Draft {
   };
 }
 
-type CatRow = { id: string; name: string; archived: boolean; opening: number };
+type CatRow = { id: string; name: string; archived: boolean; opening: number; kind?: CatKind };
 type TxRow = {
   id: string; date: string; category_id: string | null; kind: 'income' | 'expense'; amount: number; channel: Channel;
   person: string; note: string; tag: Tx['tag'] | null; group_id: string | null; created_at: string;
 };
-const toCat = (r: CatRow): Category => ({ id: r.id, name: r.name, archived: r.archived, opening: Number(r.opening) });
+const toCat = (r: CatRow): Category => ({ id: r.id, name: r.name, archived: r.archived, opening: Number(r.opening), kind: r.kind ?? 'both' });
 const toTx = (r: TxRow): Tx => ({
   id: r.id, at: Date.parse(r.created_at), date: r.date, categoryId: r.category_id, kind: r.kind, amount: Number(r.amount),
   channel: r.channel, person: r.person, note: r.note, tag: r.tag ?? undefined, groupId: r.group_id,
@@ -97,8 +98,8 @@ type Store = {
   cash: { bank: number; petty: number; total: number; system: number };
   counted: { bank: number; petty: number }; setCounted: (c: { bank: number; petty: number }) => void;
   nameOf: (id: string | null) => string;
-  addCategory: (name: string) => Promise<{ id?: string; error?: string }>;
-  updateCategory: (id: string, patch: { name?: string; opening?: number; archived?: boolean }) => Promise<Result>;
+  addCategory: (name: string, kind?: CatKind) => Promise<{ id?: string; error?: string }>;
+  updateCategory: (id: string, patch: { name?: string; opening?: number; archived?: boolean; kind?: CatKind }) => Promise<Result>;
   deleteCategory: (id: string) => Promise<Result>;
   submit: (d: Draft) => Promise<Result>;
   updateTx: (id: string, p: { date: string; categoryId: string | null; kind: 'income' | 'expense'; amount: number; channel: Channel; person: string; note: string }) => Promise<Result>;
@@ -269,13 +270,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           countTimer.current = null;
         }, 600);
       },
-      addCategory: async (name) => {
+      addCategory: async (name, kind = 'both') => {
         const denied = guard(canAdd); if (denied) return { error: denied.error };
         const n = name.trim();
         if (!n) return { error: 'Give the category a name.' };
         if (n.length > 80) return { error: 'Keep the name under 80 characters.' };
         if (categories.some((c) => c.name.toLowerCase() === n.toLowerCase())) return { error: 'A category with that name already exists.' };
-        const { data, error } = await supabase.from('categories').insert({ name: n, sort_order: categories.length + 1, changed_by: role }).select('id').single();
+        const { data, error } = await supabase.from('categories').insert({ name: n, kind, sort_order: categories.length + 1, changed_by: role }).select('id').single();
         if (error) return { error: friendly(error.message) };
         await load();
         return { id: data.id as string };
@@ -290,6 +291,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         if (patch.opening !== undefined) body.opening = patch.opening;
         if (patch.archived !== undefined) body.archived = patch.archived;
+        if (patch.kind !== undefined) body.kind = patch.kind;
         return write(supabase.from('categories').update(body).eq('id', id));
       },
       deleteCategory: async (id) => {

@@ -1,7 +1,7 @@
 'use client';
 // Still Water church finances: phone-first app with a sidebar on desktop. Data lives in Supabase (see lib/store.tsx).
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { HistoryItem, Mode, Role, Tx, daysAgo, fmt, iso, useStore } from '@/lib/store';
+import { CatKind, HistoryItem, Mode, Role, Tx, daysAgo, fmt, iso, useStore } from '@/lib/store';
 import { Period, Reconcile, chan, compact, digits, num, usePeriod, useDraft, who } from '@/lib/shared';
 import { ReportData, exportCsv, exportPdf, exportXlsx } from '@/lib/exports';
 import { Area, BarChart, Donut, PALETTE } from './charts';
@@ -114,7 +114,7 @@ function Confirm({ title, body, label, busy, onYes, onNo }: { title: string; bod
 }
 
 type P = ReturnType<typeof usePeriod>;
-const PERIODS: [Period, string][] = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['all', 'All time'], ['custom', 'Custom']];
+const PERIODS: [Period, string][] = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['all', 'All time'], ['custom', 'Custom']];
 const monthStart = (back: number) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - back); return d; };
 
 function RangeBar({ p }: { p: P }) {
@@ -189,17 +189,20 @@ function Categories({ open }: { open: (s: Sheet) => void }) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
+  const [view, setView] = useState<'all' | 'income' | 'expense'>('all');
   const from = daysAgo(29);
-  const list = categories.filter((c) => (showArchived || !c.archived) && c.name.toLowerCase().includes(q.toLowerCase()));
+  const inView = (c: { kind: string }) => view === 'all' || c.kind === 'both' || c.kind === view;
+  const list = categories.filter((c) => inView(c) && (showArchived || !c.archived) && c.name.toLowerCase().includes(q.toLowerCase()));
   return (
     <div>
       <div className="toolbar">
         <label className="search"><Icon name="search" size={18} /><input placeholder="Search categories" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        <div className="seg" role="group" aria-label="Show categories for">{([['all', 'All'], ['income', 'Income'], ['expense', 'Expenses']] as const).map(([k, l]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{l}</button>)}</div>
         <label className="check"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />Show archived</label>
       </div>
       {canAdd && (
-        <form className="newcat" onSubmit={async (e) => { e.preventDefault(); setBusy(true); const r = await addCategory(name); setBusy(false); setErr(r.error ?? null); if (!r.error) setName(''); }}>
-          <input placeholder="New category, e.g. Choir Uniforms" value={name} onChange={(e) => setName(e.target.value)} aria-label="New category name" maxLength={80} />
+        <form className="newcat" onSubmit={async (e) => { e.preventDefault(); setBusy(true); const r = await addCategory(name, view === 'all' ? 'both' : view); setBusy(false); setErr(r.error ?? null); if (!r.error) setName(''); }}>
+          <input placeholder={view === 'income' ? 'New income category' : view === 'expense' ? 'New expense category' : 'New category, e.g. Choir Uniforms'} value={name} onChange={(e) => setName(e.target.value)} aria-label="New category name" maxLength={80} />
           <button className="btn" disabled={busy}><Icon name="plus" size={18} />{busy ? 'Creating…' : 'Create'}</button>
           {err && <p className="form-msg error">{err}</p>}
         </form>
@@ -215,7 +218,7 @@ function Categories({ open }: { open: (s: Sheet) => void }) {
               <button className="cat" onClick={() => open({ kind: 'category', id: c.id })}>
                 <CatAvatar name={c.name} />
                 <span className="cat-body">
-                  <span className="cat-name">{c.name}{c.archived && <em>archived</em>}</span>
+                  <span className="cat-name">{c.name}{c.archived && <em>archived</em>}{view === 'all' && <em className={`kind ${c.kind}`}>{c.kind === 'both' ? 'in & out' : c.kind === 'income' ? 'income' : 'expense'}</em>}</span>
                   <small>{i || o ? <><span className="in-t">+{compact(i)}</span> <span className="out-t">−{compact(o)}</span> in 30 days</> : 'No activity in 30 days'}</small>
                 </span>
                 <strong className={b < 0 ? 'out-t' : ''}>{b.toLocaleString('en-US')}</strong>
@@ -446,36 +449,51 @@ function TxSheet({ id, close, toast }: { id: string; close: () => void; toast: (
 }
 
 /* ---------- Category sheet: chart, entries, manage ---------- */
-function CategorySheet({ id, open, close, toast }: { id: string; open: (s: Sheet) => void; close: () => void; toast: (m: string) => void }) {
+function CategoryPage({ id, open, close, toast }: { id: string; open: (s: Sheet) => void; close: () => void; toast: (m: string) => void }) {
   const s = useStore();
   const c = s.categories.find((x) => x.id === id);
   const p = usePeriod('all');
+  const [q, setQ] = useState('');
+  const [f, setF] = useState<'all' | 'income' | 'expense'>('all');
   const series = useSeries(id, p.from, p.to);
   const [name, setName] = useState(c?.name ?? '');
   const [opening, setOpening] = useState(String(c?.opening ?? 0));
+  const [kind, setKind] = useState<CatKind>(c?.kind ?? 'both');
   const [msg, setMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState(false);
   if (!c) return <Empty icon="grid" text="This category no longer exists." />;
-  const rows = p.rows.filter((t) => t.categoryId === id);
+  const mine = p.rows.filter((t) => t.categoryId === id);
+  const needle = q.trim().toLowerCase();
+  const rows = mine.filter((t) => (f === 'all' || t.kind === f) && (!needle || `${t.person} ${t.note} ${t.amount} ${t.date}`.toLowerCase().includes(needle)));
   const used = s.txs.some((t) => t.categoryId === id);
-  const cin = rows.filter((t) => t.kind === 'income' && !t.tag).reduce((a, t) => a + t.amount, 0);
-  const cout = rows.filter((t) => t.kind === 'expense' && !t.tag).reduce((a, t) => a + t.amount, 0);
+  const cin = mine.filter((t) => t.kind === 'income' && !t.tag).reduce((a, t) => a + t.amount, 0);
+  const cout = mine.filter((t) => t.kind === 'expense' && !t.tag).reduce((a, t) => a + t.amount, 0);
   const done = (r: { error?: string }, ok: string) => { setBusy(false); if (r.error) setMsg({ kind: 'error', text: r.error }); else { setMsg({ kind: 'ok', text: ok }); toast(ok); } };
   return (
-    <div className="cat-sheet">
-      <div className="cat-hero"><CatAvatar name={c.name} size={52} /><div><small>Balance</small><strong className={s.balanceOf(id) < 0 ? 'out-t' : ''}>{fmt(s.balanceOf(id))}</strong>{c.archived && <em>Archived: keeps its history, takes no new entries.</em>}</div></div>
+    <div className="cat-page">
+      <button className="link back" onClick={close}><Icon name="left" size={18} />All categories</button>
+      <div className="cat-hero"><CatAvatar name={c.name} size={52} /><div><h2 className="cat-title">{c.name}</h2><small>Balance</small><strong className={s.balanceOf(id) < 0 ? 'out-t' : ''}>{fmt(s.balanceOf(id))}</strong>{c.archived && <em>Archived: keeps its history, takes no new entries.</em>}</div></div>
       {s.canAdd && !c.archived && <div className="hero-actions dark"><button className="btn" onClick={() => open({ kind: 'add', categoryId: id, mode: 'income' })}><Icon name="down" size={18} />Money in</button><button className="btn ghost" onClick={() => open({ kind: 'add', categoryId: id, mode: 'expense' })}><Icon name="up" size={18} />Money out</button></div>}
       <RangeBar p={p} />
       <div className="tiles"><div className="tile in"><small>In, this range</small><b className="in-t">{fmt(cin)}</b></div><div className="tile out"><small>Out, this range</small><b className="out-t">{fmt(cout)}</b></div></div>
       <div className="card inner"><div className="card-title">Balance over this range</div><Area values={series.values} labels={series.labels} /></div>
-      <div className="card inner flush"><div className="card-title pad">Transactions ({rows.length})</div><Feed rows={rows.slice(0, 200)} /></div>
+      <div className="card inner flush">
+        <div className="card-title pad">Transactions ({rows.length}{rows.length !== mine.length ? ` of ${mine.length}` : ''}) <span className="live"><i />live</span></div>
+        <div className="toolbar pad">
+          <label className="search"><Icon name="search" size={18} /><input placeholder="Search name, note or amount" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+          <div className="seg">{([['all', 'All'], ['income', 'Money in'], ['expense', 'Money out']] as const).map(([k, l]) => <button key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{l}</button>)}</div>
+        </div>
+        <Feed rows={rows.slice(0, 300)} />
+        {!rows.length && <Empty icon="search" text={mine.length ? 'No transactions match this search and period.' : 'No transactions in this period.'} />}
+      </div>
       {s.canManage ? (
         <details className="card inner manage">
           <summary>Manage this category</summary>
           <label className="field"><span className="lbl">Name</span><input value={name} maxLength={80} onChange={(e) => { setMsg(null); setName(e.target.value); }} /></label>
           <label className="field"><span className="lbl">Opening balance (UGX)</span><input inputMode="numeric" value={opening.startsWith('-') ? opening : digits(opening)} onChange={(e) => { setMsg(null); setOpening(e.target.value.replace(/[^\d-]/g, '')); }} /></label>
-          <button className="btn wide" disabled={busy} onClick={async () => { setBusy(true); done(await s.updateCategory(id, { name, opening: parseInt(opening || '0', 10) || 0 }), 'Category saved.'); }}>{busy ? 'Saving…' : 'Save changes'}</button>
+          <label className="field"><span className="lbl">Shown under</span><select value={kind} onChange={(e) => { setMsg(null); setKind(e.target.value as CatKind); }}><option value="both">Income and expenses</option><option value="income">Income only</option><option value="expense">Expenses only</option></select></label>
+          <button className="btn wide" disabled={busy} onClick={async () => { setBusy(true); done(await s.updateCategory(id, { name, kind, opening: parseInt(opening || '0', 10) || 0 }), 'Category saved.'); }}>{busy ? 'Saving…' : 'Save changes'}</button>
           {msg && <p className={`form-msg ${msg.kind}`}>{msg.text}</p>}
           <div className="manage-row">
             <button className="btn ghost" disabled={busy} onClick={async () => { setBusy(true); const r = await s.updateCategory(id, { archived: !c.archived }); done(r, c.archived ? 'Category is back.' : 'Category archived.'); if (!r.error && !c.archived) close(); }}>{c.archived ? 'Bring it back' : 'Archive'}</button>
@@ -532,6 +550,7 @@ export function App() {
   const [theme, chooseTheme] = useTheme();
   const [tab, setTab] = useState<Tab>('home');
   const [sheet, setSheet] = useState<Sheet>(null);
+  const [catId, setCatId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toast = (m: string) => { setToastMsg(m); setTimeout(() => setToastMsg(null), 2600); };
   useEffect(() => {
@@ -541,7 +560,8 @@ export function App() {
   }, []);
   useEffect(() => { document.body.style.overflow = sheet ? 'hidden' : ''; }, [sheet]);
   const openAdd = () => setSheet({ kind: 'add' });
-  const cat = sheet?.kind === 'category' ? categories.find((c) => c.id === sheet.id) : null;
+  const setSheetOrPage = (x: Sheet) => { if (x?.kind === 'category') { setCatId(x.id); setSheet(null); setTab('categories'); window.scrollTo(0, 0); } else setSheet(x); };
+  const goTab = (t: Tab) => { setCatId(null); setTab(t); };
 
   if (loading) return <div className="splash"><span className="logo big">SW</span><p>Opening the books…</p></div>;
   if (loadError && !categories.length) return (
@@ -552,38 +572,37 @@ export function App() {
       <div className="shell">
         <aside className="side">
           <div className="brand"><span className="logo">SW</span><div><b>Still Water</b><small>SDA Church finances</small></div></div>
-          <nav>{NAV.map(([k, l, ic]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon name={ic} />{l}</button>)}</nav>
+          <nav>{NAV.map(([k, l, ic]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => goTab(k)}><Icon name={ic} />{l}</button>)}</nav>
           {canAdd && <button className="btn wide" onClick={openAdd}><Icon name="plus" size={18} />Add transaction</button>}
           <div className="side-foot"><ThemeSwitch theme={theme} choose={chooseTheme} /><RoleBox role={role} setRole={setRole} /></div>
         </aside>
         <div className="main">
           <header className="top">
             <div className="top-brand"><span className="logo">SW</span><b>Still Water</b></div>
-            <h1>{TITLE[tab]}</h1>
+            <h1>{tab === 'categories' && catId ? categories.find((c) => c.id === catId)?.name ?? 'Category' : TITLE[tab]}</h1>
             <div className="top-right"><span className="mobile-only"><ThemeSwitch theme={theme} choose={chooseTheme} compact /></span><RoleBox role={role} setRole={setRole} compact />{canAdd && <button className="btn desk-only" onClick={openAdd}><Icon name="plus" size={18} />Add</button>}</div>
           </header>
           {loadError && <p className="banner warn">Could not refresh: {loadError} <button className="link" onClick={() => reload()}>Try again</button></p>}
           {!canAdd && <p className="banner">You are viewing as a Viewer, so you can look but not add or change anything.</p>}
           <main key={tab}>
-            {tab === 'home' && <Home go={setTab} open={setSheet} />}
-            {tab === 'categories' && <Categories open={setSheet} />}
+            {tab === 'home' && <Home go={goTab} open={setSheetOrPage} />}
+            {tab === 'categories' && (catId ? <CategoryPage key={catId} id={catId} open={setSheetOrPage} close={() => setCatId(null)} toast={toast} /> : <Categories open={setSheetOrPage} />)}
             {tab === 'activity' && <Activity />}
             {tab === 'reports' && <Reports />}
           </main>
         </div>
         <nav className="tabs">
-          {NAV.slice(0, 2).map(([k, l, ic]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon name={ic} /><span>{l}</span></button>)}
+          {NAV.slice(0, 2).map(([k, l, ic]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => goTab(k)}><Icon name={ic} /><span>{l}</span></button>)}
           <span className="fab-slot">{canAdd && <><button className="fab" onClick={openAdd} aria-label="Add transaction"><Icon name="plus" size={30} /></button><span className="fab-label">Add</span></>}</span>
-          {NAV.slice(2).map(([k, l, ic]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon name={ic} /><span>{l}</span></button>)}
+          {NAV.slice(2).map(([k, l, ic]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => goTab(k)}><Icon name={ic} /><span>{l}</span></button>)}
         </nav>
         {sheet && (
           <div className="overlay" onClick={() => setSheet(null)}>
             <div className="sheet" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-              <div className="sheet-head"><h2>{sheet.kind === 'add' ? 'Add a transaction' : sheet.kind === 'tx' ? 'Transaction' : cat?.name ?? 'Category'}</h2><button className="icon-btn" onClick={() => setSheet(null)} aria-label="Close"><Icon name="x" /></button></div>
+              <div className="sheet-head"><h2>{sheet.kind === 'add' ? 'Add a transaction' : 'Transaction'}</h2><button className="icon-btn" onClick={() => setSheet(null)} aria-label="Close"><Icon name="x" /></button></div>
               <div className="sheet-body">
                 {sheet.kind === 'add' && <AddSheet key={`${sheet.categoryId}-${sheet.mode}`} preset={sheet} close={() => setSheet(null)} toast={toast} />}
                 {sheet.kind === 'tx' && <TxSheet key={sheet.id} id={sheet.id} close={() => setSheet(null)} toast={toast} />}
-                {sheet.kind === 'category' && <CategorySheet key={sheet.id} id={sheet.id} open={setSheet} close={() => setSheet(null)} toast={toast} />}
               </div>
             </div>
           </div>

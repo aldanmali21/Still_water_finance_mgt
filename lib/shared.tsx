@@ -3,13 +3,13 @@
 import { useState } from 'react';
 import { Draft, Tx, daysAgo, emptyDraft, iso, useStore } from './store';
 
-export type Period = 'day' | 'week' | 'month' | 'all' | 'custom';
+export type Period = 'day' | 'week' | 'month' | 'year' | 'all' | 'custom';
 export type Bucket = { label: string; sub: string; in: number; out: number };
 
 const short = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const daysBetween = (a: string, b: string) => Math.round((new Date(b + 'T00:00:00').getTime() - new Date(a + 'T00:00:00').getTime()) / 86400000);
 
-export function rangeFor(period: 'day' | 'week' | 'month', anchor: string): { from: string; to: string; label: string } {
+export function rangeFor(period: 'day' | 'week' | 'month' | 'year', anchor: string): { from: string; to: string; label: string } {
   const d = new Date(anchor + 'T00:00:00');
   if (period === 'day') return { from: anchor, to: anchor, label: d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) };
   if (period === 'week') {
@@ -20,15 +20,17 @@ export function rangeFor(period: 'day' | 'week' | 'month', anchor: string): { fr
     const f = (x: Date) => x.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
     return { from: iso(s), to: iso(e), label: `${f(s)} to ${f(e)} ${e.getFullYear()}` };
   }
+  if (period === 'year') return { from: `${d.getFullYear()}-01-01`, to: `${d.getFullYear()}-12-31`, label: String(d.getFullYear()) };
   const s = new Date(d.getFullYear(), d.getMonth(), 1);
   const e = new Date(d.getFullYear(), d.getMonth() + 1, 0);
   return { from: iso(s), to: iso(e), label: d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) };
 }
 
-export function shiftAnchor(period: 'day' | 'week' | 'month', anchor: string, dir: -1 | 1) {
+export function shiftAnchor(period: 'day' | 'week' | 'month' | 'year', anchor: string, dir: -1 | 1) {
   const d = new Date(anchor + 'T00:00:00');
   if (period === 'day') d.setDate(d.getDate() + dir);
   else if (period === 'week') d.setDate(d.getDate() + 7 * dir);
+  else if (period === 'year') d.setFullYear(d.getFullYear() + dir);
   else d.setMonth(d.getMonth() + dir);
   return iso(d);
 }
@@ -94,13 +96,13 @@ export function usePeriod(initial: Period = 'month') {
       });
     }
   }
-  const stepable = period === 'day' || period === 'week' || period === 'month';
+  const stepable = period === 'day' || period === 'week' || period === 'month' || period === 'year';
   return {
     period, setPeriod, anchor, setAnchor, ...r, rows, income, expense, net: income - expense, byCategory, buckets,
     count: flow.length, stepable, customFrom, customTo, setCustomFrom, setCustomTo, earliest, span,
     setCustom: (f: string, t: string) => { setCustomFrom(f); setCustomTo(t); setPeriod('custom'); },
-    prev: () => stepable && setAnchor((a) => shiftAnchor(period as 'day' | 'week' | 'month', a, -1)),
-    next: () => stepable && setAnchor((a) => shiftAnchor(period as 'day' | 'week' | 'month', a, 1)),
+    prev: () => stepable && setAnchor((a) => shiftAnchor(period as 'day' | 'week' | 'month' | 'year', a, -1)),
+    next: () => stepable && setAnchor((a) => shiftAnchor(period as 'day' | 'week' | 'month' | 'year', a, 1)),
     today: () => setAnchor(iso(new Date())),
   };
 }

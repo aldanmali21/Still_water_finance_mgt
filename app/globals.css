@@ -192,3 +192,12 @@ h1,h2,h3,h4{margin:0}
 .manage summary{cursor:pointer;font-weight:700;list-style:none;display:flex;justify-content:space-between}.manage summary::after{content:"+";color:var(--muted);font-size:20px;line-height:1}.manage[open] summary::after{content:"–"}
 .manage{display:block}.manage>*{margin-top:12px}.manage-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.pad-top{margin-top:16px}
 .field{display:block}
+
+/* category full page */
+.cat-page{display:flex;flex-direction:column;gap:14px;max-width:880px;margin:0 auto}
+.cat-page .back{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;font-weight:600}
+.cat-page .cat-title{margin:0 0 2px;font-size:1.25rem}
+.cat-page .toolbar.pad{padding:0 16px 10px}
+.cat-page .toolbar .search{flex:1;min-width:180px}
+em.kind{font-style:normal;font-size:.68rem;font-weight:600;margin-left:8px;padding:2px 7px;border-radius:99px;background:var(--line);color:var(--muted);vertical-align:middle}
+em.kind.income{color:var(--in)}em.kind.expense{color:var(--out)}
