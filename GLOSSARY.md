@@ -31,3 +31,23 @@ _Avoid_: Total, remaining
 **Report**:
 A view of **Transactions** and **Balances** for a chosen period: a day, a week or a month.
 _Avoid_: Statement, summary
+
+**Split**:
+One deposit shared across several **Categories**, producing one **Income** per Category whose amounts add up to the deposit.
+_Avoid_: Allocation, distribution
+
+**Transfer**:
+Money moved between two **Categories**, or between the two **Channels**, recorded as one action that changes both sides.
+_Avoid_: Loan, swap
+
+**Archived category**:
+A **Category** that keeps its history but takes no new **Transactions**. Categories are archived, never deleted.
+_Avoid_: Deleted category, inactive
+
+**Opening balance**:
+The **Balance** a **Category** starts with, entered once. Zero unless set.
+_Avoid_: Balance brought forward, initial amount
+
+**Treasurer**, **Assistant**, **Viewer**:
+The three roles. Treasurer and Assistant can add **Transactions**; Viewer can only look.
+_Avoid_: Admin, user
